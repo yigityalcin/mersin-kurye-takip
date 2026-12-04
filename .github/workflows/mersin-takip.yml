@@ -1,0 +1,55 @@
+name: Mersin arac listesi takibi
+
+on:
+  schedule:
+    - cron: "*/30 * * * *"   # yaklasik 30 dakikada bir (GitHub bazen gecikebilir)
+  workflow_dispatch:
+    inputs:
+      test_mesaji:
+        description: "Sadece WhatsApp test mesaji gonder"
+        type: boolean
+        default: false
+
+permissions:
+  actions: write
+
+jobs:
+  kontrol:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Test mesaji
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.test_mesaji }}
+        env:
+          PHONE: ${{ secrets.CALLMEBOT_PHONE }}
+          APIKEY: ${{ secrets.CALLMEBOT_APIKEY }}
+        run: |
+          curl -sS -G "https://api.callmebot.com/whatsapp.php" \
+            --data-urlencode "phone=$PHONE" \
+            --data-urlencode "apikey=$APIKEY" \
+            --data-urlencode "text=Test: Mersin kurye takibi calisiyor. Arac listesi acilinca buradan haber gelecek."
+
+      - name: Mersin icin araclari kontrol et
+        id: check
+        run: |
+          curl -sS --compressed -A "Mozilla/5.0" \
+            "https://basvuru.yemeksepetiexpress.com/page-data/index/page-data.json" -o data.json
+          VEHICLES=$(jq -r '[.. | objects | select(has("vehicles")) | .vehicles[]?
+                              | select(.enabled == true and ((.cities // []) | index("Mersin")))
+                              | .name] | unique | join(", ")' data.json)
+          echo "Mersin icin araclar: '${VEHICLES}'"
+          echo "vehicles=${VEHICLES}" >> "$GITHUB_OUTPUT"
+
+      - name: WhatsApp mesaji gonder ve takibi durdur
+        if: ${{ steps.check.outputs.vehicles != '' }}
+        env:
+          PHONE: ${{ secrets.CALLMEBOT_PHONE }}
+          APIKEY: ${{ secrets.CALLMEBOT_APIKEY }}
+          VEHICLES: ${{ steps.check.outputs.vehicles }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TEXT="Yemeksepeti Express kurye basvurusunda Mersin icin arac secimi acildi (${VEHICLES}). Hemen basvurabilirsin: https://basvuru.yemeksepetiexpress.com/"
+          curl -sS -G "https://api.callmebot.com/whatsapp.php" \
+            --data-urlencode "phone=$PHONE" \
+            --data-urlencode "apikey=$APIKEY" \
+            --data-urlencode "text=$TEXT"
+          gh workflow disable "mersin-takip.yml" --repo "$GITHUB_REPOSITORY"
