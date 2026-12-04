@@ -6,27 +6,27 @@ on:
   workflow_dispatch:
     inputs:
       test_mesaji:
-        description: "Sadece WhatsApp test mesaji gonder"
+        description: "Sadece test bildirimi gonder"
         type: boolean
         default: false
 
 permissions:
   actions: write
 
+env:
+  NTFY_TOPIC: mersin-kurye-yy7342
+  BASVURU_URL: https://basvuru.yemeksepetiexpress.com/
+
 jobs:
   kontrol:
     runs-on: ubuntu-latest
     steps:
-      - name: Test mesaji
+      - name: Test bildirimi
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.test_mesaji }}
-        env:
-          PHONE: ${{ secrets.CALLMEBOT_PHONE }}
-          APIKEY: ${{ secrets.CALLMEBOT_APIKEY }}
         run: |
-          curl -sS -G "https://api.callmebot.com/whatsapp.php" \
-            --data-urlencode "phone=$PHONE" \
-            --data-urlencode "apikey=$APIKEY" \
-            --data-urlencode "text=Test: Mersin kurye takibi calisiyor. Arac listesi acilinca buradan haber gelecek."
+          curl -sS -H "Title: Test bildirimi" -H "Tags: white_check_mark" \
+            -d "Mersin kurye takibi calisiyor. Arac listesi acilinca buradan haber gelecek." \
+            "https://ntfy.sh/$NTFY_TOPIC"
 
       - name: Mersin icin araclari kontrol et
         id: check
@@ -39,17 +39,14 @@ jobs:
           echo "Mersin icin araclar: '${VEHICLES}'"
           echo "vehicles=${VEHICLES}" >> "$GITHUB_OUTPUT"
 
-      - name: WhatsApp mesaji gonder ve takibi durdur
+      - name: Bildirim gonder ve takibi durdur
         if: ${{ steps.check.outputs.vehicles != '' }}
         env:
-          PHONE: ${{ secrets.CALLMEBOT_PHONE }}
-          APIKEY: ${{ secrets.CALLMEBOT_APIKEY }}
           VEHICLES: ${{ steps.check.outputs.vehicles }}
           GH_TOKEN: ${{ github.token }}
         run: |
-          TEXT="Yemeksepeti Express kurye basvurusunda Mersin icin arac secimi acildi (${VEHICLES}). Hemen basvurabilirsin: https://basvuru.yemeksepetiexpress.com/"
-          curl -sS -G "https://api.callmebot.com/whatsapp.php" \
-            --data-urlencode "phone=$PHONE" \
-            --data-urlencode "apikey=$APIKEY" \
-            --data-urlencode "text=$TEXT"
+          curl -sS -H "Title: Mersin acildi!" -H "Priority: high" -H "Tags: rotating_light" \
+            -H "Click: $BASVURU_URL" \
+            -d "Yemeksepeti Express kurye basvurusunda Mersin icin arac secimi acildi (${VEHICLES}). Dokun ve basvur." \
+            "https://ntfy.sh/$NTFY_TOPIC"
           gh workflow disable "mersin-takip.yml" --repo "$GITHUB_REPOSITORY"
