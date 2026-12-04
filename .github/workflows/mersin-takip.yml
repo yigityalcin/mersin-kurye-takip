@@ -19,6 +19,7 @@ permissions:
 
 env:
   NTFY_TOPIC: mersin-kurye-yy7342
+  TELEGRAM_USER: "@yigidy"
   BASVURU_URL: https://basvuru.yemeksepetiexpress.com/
 
 jobs:
@@ -31,6 +32,9 @@ jobs:
           curl -sS -H "Title: Test bildirimi" -H "Tags: white_check_mark" \
             -d "Mersin kurye takibi calisiyor. Arac listesi acilinca buradan haber gelecek." \
             "https://ntfy.sh/$NTFY_TOPIC"
+          curl -sS -G "https://api.callmebot.com/text.php" \
+            --data-urlencode "user=$TELEGRAM_USER" \
+            --data-urlencode "text=Test: Mersin kurye takibi calisiyor. Arac listesi acilinca buradan haber gelecek."
 
       - name: Sehir icin araclari kontrol et
         id: check
@@ -55,7 +59,10 @@ jobs:
           if [ "$SEHIR" = "Mersin" ]; then BASLIK="Mersin acildi!"; else BASLIK="DENEME (${SEHIR})"; fi
           curl -sS -H "Title: ${BASLIK}" -H "Tags: rotating_light" \
             -d "Yemeksepeti Express kurye basvurusunda ${SEHIR} icin arac secimi acik (${VEHICLES}). Basvuru: ${BASVURU_URL}" \
-            "https://ntfy.sh/$NTFY_TOPIC"
+            "https://ntfy.sh/$NTFY_TOPIC" || true
+          curl -sS -G "https://api.callmebot.com/text.php" \
+            --data-urlencode "user=$TELEGRAM_USER" \
+            --data-urlencode "text=${BASLIK} Yemeksepeti Express kurye basvurusunda ${SEHIR} icin arac secimi acik (${VEHICLES}). Basvuru: ${BASVURU_URL}"
           # Takip sadece gercek Mersin bildiriminden sonra durur
           if [ "$SEHIR" = "Mersin" ]; then
             gh workflow disable "mersin-takip.yml" --repo "$GITHUB_REPOSITORY"
