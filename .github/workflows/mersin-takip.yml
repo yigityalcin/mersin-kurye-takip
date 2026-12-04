@@ -2,7 +2,7 @@ name: Mersin arac listesi takibi
 
 on:
   schedule:
-    - cron: "*/30 * * * *"   # yaklasik 30 dakikada bir (GitHub bazen gecikebilir)
+    - cron: "7,37 * * * *"   # saatte iki kez (yogun :00/:30 dakikalarindan kacinmak icin 07 ve 37)
   workflow_dispatch:
     inputs:
       test_mesaji:
