@@ -9,6 +9,10 @@ on:
         description: "Sadece test bildirimi gonder"
         type: boolean
         default: false
+      sehir:
+        description: "Denemek icin sehir (normalde Mersin)"
+        type: string
+        default: "Mersin"
 
 permissions:
   actions: write
@@ -28,25 +32,32 @@ jobs:
             -d "Mersin kurye takibi calisiyor. Arac listesi acilinca buradan haber gelecek." \
             "https://ntfy.sh/$NTFY_TOPIC"
 
-      - name: Mersin icin araclari kontrol et
+      - name: Sehir icin araclari kontrol et
         id: check
+        env:
+          SEHIR: ${{ inputs.sehir || 'Mersin' }}
         run: |
           curl -sS --compressed -A "Mozilla/5.0" \
             "https://basvuru.yemeksepetiexpress.com/page-data/index/page-data.json" -o data.json
-          VEHICLES=$(jq -r '[.. | objects | select(has("vehicles")) | .vehicles[]?
-                              | select(.enabled == true and ((.cities // []) | index("Mersin")))
+          VEHICLES=$(jq -r --arg sehir "$SEHIR" '[.. | objects | select(has("vehicles")) | .vehicles[]?
+                              | select(.enabled == true and ((.cities // []) | index($sehir)))
                               | .name] | unique | join(", ")' data.json)
-          echo "Mersin icin araclar: '${VEHICLES}'"
+          echo "${SEHIR} icin araclar: '${VEHICLES}'"
           echo "vehicles=${VEHICLES}" >> "$GITHUB_OUTPUT"
 
       - name: Bildirim gonder ve takibi durdur
         if: ${{ steps.check.outputs.vehicles != '' }}
         env:
           VEHICLES: ${{ steps.check.outputs.vehicles }}
+          SEHIR: ${{ inputs.sehir || 'Mersin' }}
           GH_TOKEN: ${{ github.token }}
         run: |
-          curl -sS -H "Title: Mersin acildi!" -H "Priority: high" -H "Tags: rotating_light" \
+          if [ "$SEHIR" = "Mersin" ]; then BASLIK="Mersin acildi!"; else BASLIK="DENEME (${SEHIR})"; fi
+          curl -sS -H "Title: ${BASLIK}" -H "Priority: high" -H "Tags: rotating_light" \
             -H "Click: $BASVURU_URL" \
-            -d "Yemeksepeti Express kurye basvurusunda Mersin icin arac secimi acildi (${VEHICLES}). Dokun ve basvur." \
+            -d "Yemeksepeti Express kurye basvurusunda ${SEHIR} icin arac secimi acik (${VEHICLES}). Dokun ve basvur." \
             "https://ntfy.sh/$NTFY_TOPIC"
-          gh workflow disable "mersin-takip.yml" --repo "$GITHUB_REPOSITORY"
+          # Takip sadece gercek Mersin bildiriminden sonra durur
+          if [ "$SEHIR" = "Mersin" ]; then
+            gh workflow disable "mersin-takip.yml" --repo "$GITHUB_REPOSITORY"
+          fi
