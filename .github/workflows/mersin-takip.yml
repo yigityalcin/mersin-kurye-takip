@@ -53,9 +53,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           if [ "$SEHIR" = "Mersin" ]; then BASLIK="Mersin acildi!"; else BASLIK="DENEME (${SEHIR})"; fi
-          curl -sS -H "Title: ${BASLIK}" -H "Priority: high" -H "Tags: rotating_light" \
-            -H "Click: $BASVURU_URL" \
-            -d "Yemeksepeti Express kurye basvurusunda ${SEHIR} icin arac secimi acik (${VEHICLES}). Dokun ve basvur." \
+          curl -sS -H "Title: ${BASLIK}" -H "Tags: rotating_light" \
+            -d "Yemeksepeti Express kurye basvurusunda ${SEHIR} icin arac secimi acik (${VEHICLES}). Basvuru: ${BASVURU_URL}" \
             "https://ntfy.sh/$NTFY_TOPIC"
           # Takip sadece gercek Mersin bildiriminden sonra durur
           if [ "$SEHIR" = "Mersin" ]; then
