@@ -57,11 +57,11 @@ jobs:
                   def norm: gsub("İ";"i") | gsub("I";"i") | gsub("ı";"i") | gsub("Ç";"c") | gsub("ç";"c") | ascii_downcase;
                   ($sehir | norm) as $s |
                   [.. | objects | select(has("vehicles")) | .vehicles[]?
-                  | select(.enabled == true and any((.cities // [])[]; (norm | contains($s)))) | .name] | unique | join(", ")' data.json)
+                  | select(.enabled == true and any((.cities // [])[] | strings; (norm | contains($s)))) | .name] | unique | join(", ")' data.json)
             echo "Araclarda gecen ve 'mersin/icel' iceren sehir adlari: $(jq -r '
                   def norm: gsub("İ";"i") | gsub("I";"i") | gsub("ı";"i") | gsub("Ç";"c") | gsub("ç";"c") | ascii_downcase;
-                  [.. | objects | select(has("vehicles")) | .vehicles[]? | .cities[]?] | unique | map(select(norm | test("mersin|icel"))) | join(", ")' data.json)"
-            echo "Tum arac sehirleri: $(jq -r '[.. | objects | select(has("vehicles")) | .vehicles[]? | .cities[]?] | unique | join(", ")' data.json)"
+                  [.. | objects | select(has("vehicles")) | .vehicles[]? | .cities[]? | strings] | unique | map(select(norm | test("mersin|icel"))) | join(", ")' data.json)"
+            echo "Tum arac sehirleri: $(jq -r '[.. | objects | select(has("vehicles")) | .vehicles[]? | .cities[]? | strings] | unique | join(", ")' data.json)"
             echo "${SEHIR} icin araclar: '${V}'"
             if [ -n "$V" ]; then
               bildir "DENEME (${SEHIR})" "Yemeksepeti Express kurye basvurusunda ${SEHIR} icin arac secimi acik (${V}). Basvuru: ${BASVURU_URL}"
@@ -87,15 +87,22 @@ jobs:
                        # Buyuk/kucuk harf ve Turkce karakter farkini yok say; "Mersin" veya "Icel" gecen her sehir adini yakala
                        def norm: gsub("İ";"i") | gsub("I";"i") | gsub("ı";"i") | gsub("Ç";"c") | gsub("ç";"c") | ascii_downcase;
                        [.. | objects | select(has("vehicles")) | .vehicles[]?
-                       | select(.enabled == true and any((.cities // [])[]; (norm | test("mersin|icel"))))
+                       | select(.enabled == true and any((.cities // [])[] | strings; (norm | test("mersin|icel"))))
                        | .name] | unique | join(", ")' data.json); then
               echo "$(TZ=Europe/Istanbul date '+%d.%m %H:%M') Mersin icin araclar: '${V}'"
               if [ -n "$V" ]; then
                 echo "vehicles=${V}" >> "$GITHUB_OUTPUT"
                 exit 0
               fi
+              HATA=0
             else
-              echo "$(TZ=Europe/Istanbul date '+%d.%m %H:%M') site okunamadi, sonra tekrar denenecek"
+              HATA=$(( ${HATA:-0} + 1 ))
+              echo "$(TZ=Europe/Istanbul date '+%d.%m %H:%M') site okunamadi (${HATA}. kez), sonra tekrar denenecek"
+              # 1 saat boyunca (6 deneme) okunamazsa bir kez uyar
+              if [ "$HATA" -eq 6 ]; then
+                curl -sS -o /dev/null -G "https://api.callmebot.com/text.php" --data-urlencode "user=@yigidy" \
+                  --data-urlencode "text=Uyari: Mersin takibi 1 saattir Yemeksepeti sitesini okuyamiyor. Site degismis olabilir, kontrol etmek gerekebilir." || true
+              fi
             fi
             sleep 600
           done
