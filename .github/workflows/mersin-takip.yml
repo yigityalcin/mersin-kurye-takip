@@ -1,8 +1,15 @@
 name: Mersin arac listesi takibi
 
+# Nasil calisir:
+# - "dongu" isi ~5,5 saat boyunca 10 dakikada bir siteyi kontrol eder,
+#   sure dolunca kendini yeniden baslatir (kesintisiz takip).
+# - Saatlik zamanlayici sadece yedek: dongu bir sekilde durursa yeniden baslatir.
+# - Mersin icin arac listesi acilinca Telegram + ntfy bildirimi gider ve takip durur.
+# - Elle "sehir" girerek (ornegin Ankara) tek seferlik deneme yapilabilir; deneme takibi durdurmaz.
+
 on:
   schedule:
-    - cron: "7,37 * * * *"   # saatte iki kez (yogun :00/:30 dakikalarindan kacinmak icin 07 ve 37)
+    - cron: "17 * * * *"
   workflow_dispatch:
     inputs:
       test_mesaji:
@@ -10,60 +17,94 @@ on:
         type: boolean
         default: false
       sehir:
-        description: "Denemek icin sehir (normalde Mersin)"
+        description: "Tek seferlik deneme icin sehir (bos = normal Mersin takibi)"
         type: string
-        default: "Mersin"
+        default: ""
 
 permissions:
   actions: write
 
 env:
   NTFY_TOPIC: mersin-kurye-yy7342
-  TELEGRAM_USER: "@yigidy"
+  TELEGRAM_USERS: "@yigidy @Fezco_8"
   BASVURU_URL: https://basvuru.yemeksepetiexpress.com/
+  DATA_URL: https://basvuru.yemeksepetiexpress.com/page-data/index/page-data.json
 
 jobs:
-  kontrol:
+  # Test bildirimi veya baska sehirle tek seferlik deneme
+  deneme:
+    if: ${{ github.event_name == 'workflow_dispatch' && (inputs.test_mesaji || inputs.sehir != '') }}
     runs-on: ubuntu-latest
     steps:
-      - name: Test bildirimi
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.test_mesaji }}
-        run: |
-          curl -sS -H "Title: Test bildirimi" -H "Tags: white_check_mark" \
-            -d "Mersin kurye takibi calisiyor. Arac listesi acilinca buradan haber gelecek." \
-            "https://ntfy.sh/$NTFY_TOPIC"
-          curl -sS -G "https://api.callmebot.com/text.php" \
-            --data-urlencode "user=$TELEGRAM_USER" \
-            --data-urlencode "text=Test: Mersin kurye takibi calisiyor. Arac listesi acilinca buradan haber gelecek."
-
-      - name: Sehir icin araclari kontrol et
-        id: check
+      - name: Deneme
         env:
-          SEHIR: ${{ inputs.sehir || 'Mersin' }}
+          TEST: ${{ inputs.test_mesaji }}
+          SEHIR: ${{ inputs.sehir }}
         run: |
-          curl -sS --compressed -A "Mozilla/5.0" \
-            "https://basvuru.yemeksepetiexpress.com/page-data/index/page-data.json" -o data.json
-          VEHICLES=$(jq -r --arg sehir "$SEHIR" '[.. | objects | select(has("vehicles")) | .vehicles[]?
-                              | select(.enabled == true and ((.cities // []) | index($sehir)))
-                              | .name] | unique | join(", ")' data.json)
-          echo "${SEHIR} icin araclar: '${VEHICLES}'"
-          echo "vehicles=${VEHICLES}" >> "$GITHUB_OUTPUT"
+          bildir() {  # $1 = baslik, $2 = metin
+            curl -sS -o /dev/null -H "Title: $1" -H "Tags: rotating_light" -d "$2" "https://ntfy.sh/$NTFY_TOPIC" || true
+            for U in $TELEGRAM_USERS; do
+              R=$(curl -sS -G "https://api.callmebot.com/text.php" --data-urlencode "user=$U" --data-urlencode "text=$1 - $2" || true)
+              echo "Telegram $U yaniti: $(echo "$R" | sed 's/<[^>]*>/ /g' | tr -s ' \n' ' ' | tail -c 400)"
+            done
+          }
+          if [ "$TEST" = "true" ]; then
+            bildir "Test bildirimi" "Mersin kurye takibi calisiyor. Arac listesi acilinca buradan haber gelecek."
+          fi
+          if [ -n "$SEHIR" ]; then
+            curl -sS --compressed -A "Mozilla/5.0" "$DATA_URL" -o data.json
+            V=$(jq -r --arg sehir "$SEHIR" '[.. | objects | select(has("vehicles")) | .vehicles[]?
+                  | select(.enabled == true and ((.cities // []) | index($sehir))) | .name] | unique | join(", ")' data.json)
+            echo "${SEHIR} icin araclar: '${V}'"
+            if [ -n "$V" ]; then
+              bildir "DENEME (${SEHIR})" "Yemeksepeti Express kurye basvurusunda ${SEHIR} icin arac secimi acik (${V}). Basvuru: ${BASVURU_URL}"
+            fi
+          fi
 
-      - name: Bildirim gonder ve takibi durdur
-        if: ${{ steps.check.outputs.vehicles != '' }}
+  # Asil Mersin takibi
+  dongu:
+    if: ${{ github.event_name == 'schedule' || (inputs.test_mesaji != true && inputs.sehir == '') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    concurrency:
+      group: mersin-dongu
+      cancel-in-progress: false
+    steps:
+      - name: 10 dakikada bir kontrol et
+        id: loop
+        run: |
+          BITIS=$(( $(date +%s) + 5*3600 + 30*60 ))   # ~5,5 saat
+          while [ "$(date +%s)" -lt "$BITIS" ]; do
+            if curl -sS --compressed -A "Mozilla/5.0" -m 60 "$DATA_URL" -o data.json \
+               && V=$(jq -r '[.. | objects | select(has("vehicles")) | .vehicles[]?
+                       | select(.enabled == true and ((.cities // []) | index("Mersin"))) | .name] | unique | join(", ")' data.json); then
+              echo "$(TZ=Europe/Istanbul date '+%d.%m %H:%M') Mersin icin araclar: '${V}'"
+              if [ -n "$V" ]; then
+                echo "vehicles=${V}" >> "$GITHUB_OUTPUT"
+                exit 0
+              fi
+            else
+              echo "$(TZ=Europe/Istanbul date '+%d.%m %H:%M') site okunamadi, sonra tekrar denenecek"
+            fi
+            sleep 600
+          done
+          echo "restart=true" >> "$GITHUB_OUTPUT"
+
+      - name: Mersin acildi - bildirim gonder ve takibi durdur
+        if: ${{ steps.loop.outputs.vehicles != '' }}
         env:
-          VEHICLES: ${{ steps.check.outputs.vehicles }}
-          SEHIR: ${{ inputs.sehir || 'Mersin' }}
+          VEHICLES: ${{ steps.loop.outputs.vehicles }}
           GH_TOKEN: ${{ github.token }}
         run: |
-          if [ "$SEHIR" = "Mersin" ]; then BASLIK="Mersin acildi!"; else BASLIK="DENEME (${SEHIR})"; fi
-          curl -sS -H "Title: ${BASLIK}" -H "Tags: rotating_light" \
-            -d "Yemeksepeti Express kurye basvurusunda ${SEHIR} icin arac secimi acik (${VEHICLES}). Basvuru: ${BASVURU_URL}" \
-            "https://ntfy.sh/$NTFY_TOPIC" || true
-          curl -sS -G "https://api.callmebot.com/text.php" \
-            --data-urlencode "user=$TELEGRAM_USER" \
-            --data-urlencode "text=${BASLIK} Yemeksepeti Express kurye basvurusunda ${SEHIR} icin arac secimi acik (${VEHICLES}). Basvuru: ${BASVURU_URL}"
-          # Takip sadece gercek Mersin bildiriminden sonra durur
-          if [ "$SEHIR" = "Mersin" ]; then
-            gh workflow disable "mersin-takip.yml" --repo "$GITHUB_REPOSITORY"
-          fi
+          TEXT="Yemeksepeti Express kurye basvurusunda Mersin icin arac secimi acildi (${VEHICLES}). Hemen basvur: ${BASVURU_URL}"
+          curl -sS -o /dev/null -H "Title: Mersin acildi!" -H "Tags: rotating_light" -d "$TEXT" "https://ntfy.sh/$NTFY_TOPIC" || true
+          for U in $TELEGRAM_USERS; do
+            curl -sS -o /dev/null -G "https://api.callmebot.com/text.php" --data-urlencode "user=$U" --data-urlencode "text=Mersin acildi! $TEXT" || true
+          done
+          gh workflow disable "mersin-takip.yml" --repo "$GITHUB_REPOSITORY"
+
+      - name: Sure doldu - takibi yeniden baslat
+        if: ${{ steps.loop.outputs.restart == 'true' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run "mersin-takip.yml" --repo "$GITHUB_REPOSITORY" --ref main
