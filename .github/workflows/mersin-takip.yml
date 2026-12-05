@@ -53,8 +53,15 @@ jobs:
           fi
           if [ -n "$SEHIR" ]; then
             curl -sS --compressed -A "Mozilla/5.0" "$DATA_URL" -o data.json
-            V=$(jq -r --arg sehir "$SEHIR" '[.. | objects | select(has("vehicles")) | .vehicles[]?
-                  | select(.enabled == true and ((.cities // []) | index($sehir))) | .name] | unique | join(", ")' data.json)
+            V=$(jq -r --arg sehir "$SEHIR" '
+                  def norm: gsub("İ";"i") | gsub("I";"i") | gsub("ı";"i") | gsub("Ç";"c") | gsub("ç";"c") | ascii_downcase;
+                  ($sehir | norm) as $s |
+                  [.. | objects | select(has("vehicles")) | .vehicles[]?
+                  | select(.enabled == true and any((.cities // [])[]; (norm | contains($s)))) | .name] | unique | join(", ")' data.json)
+            echo "Araclarda gecen ve 'mersin/icel' iceren sehir adlari: $(jq -r '
+                  def norm: gsub("İ";"i") | gsub("I";"i") | gsub("ı";"i") | gsub("Ç";"c") | gsub("ç";"c") | ascii_downcase;
+                  [.. | objects | select(has("vehicles")) | .vehicles[]? | .cities[]?] | unique | map(select(norm | test("mersin|icel"))) | join(", ")' data.json)"
+            echo "Tum arac sehirleri: $(jq -r '[.. | objects | select(has("vehicles")) | .vehicles[]? | .cities[]?] | unique | join(", ")' data.json)"
             echo "${SEHIR} icin araclar: '${V}'"
             if [ -n "$V" ]; then
               bildir "DENEME (${SEHIR})" "Yemeksepeti Express kurye basvurusunda ${SEHIR} icin arac secimi acik (${V}). Basvuru: ${BASVURU_URL}"
@@ -76,8 +83,12 @@ jobs:
           BITIS=$(( $(date +%s) + 5*3600 + 30*60 ))   # ~5,5 saat
           while [ "$(date +%s)" -lt "$BITIS" ]; do
             if curl -sS --compressed -A "Mozilla/5.0" -m 60 "$DATA_URL" -o data.json \
-               && V=$(jq -r '[.. | objects | select(has("vehicles")) | .vehicles[]?
-                       | select(.enabled == true and ((.cities // []) | index("Mersin"))) | .name] | unique | join(", ")' data.json); then
+               && V=$(jq -r '
+                       # Buyuk/kucuk harf ve Turkce karakter farkini yok say; "Mersin" veya "Icel" gecen her sehir adini yakala
+                       def norm: gsub("İ";"i") | gsub("I";"i") | gsub("ı";"i") | gsub("Ç";"c") | gsub("ç";"c") | ascii_downcase;
+                       [.. | objects | select(has("vehicles")) | .vehicles[]?
+                       | select(.enabled == true and any((.cities // [])[]; (norm | test("mersin|icel"))))
+                       | .name] | unique | join(", ")' data.json); then
               echo "$(TZ=Europe/Istanbul date '+%d.%m %H:%M') Mersin icin araclar: '${V}'"
               if [ -n "$V" ]; then
                 echo "vehicles=${V}" >> "$GITHUB_OUTPUT"
